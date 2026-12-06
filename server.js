@@ -90,7 +90,7 @@ temperature:attempt?0.7:0.4,
 max_tokens:6000,
 stream:false
 }),
-signal:AbortSignal.timeout(60000)
+signal:AbortSignal.timeout(40000)
 });
 const payload=await response.json().catch(()=>({}));
 if(response.status===401)throw new Error('OpenRouter API Key 无效，请检查 Render 环境变量。');
@@ -107,7 +107,7 @@ async function generate(words){
 const apiKey=process.env.OPENROUTER_API_KEY;
 if(!apiKey)throw new Error('网站尚未配置 OPENROUTER_API_KEY，请先在部署平台添加环境变量。');
 let lastError=null;
-for(let attempt=0;attempt<3;attempt++){
+for(let attempt=0;attempt<2;attempt++){
 try{return await requestOnce(apiKey,words,attempt>0)}
 catch(error){
 lastError=error;

@@ -170,10 +170,14 @@ const words=byId('words').value.trim();
 if(!words){setStatus('请先输入单词表。',true);return}
 if(location.protocol==='file:'){setStatus('不能直接双击 HTML 使用。请先启动 server.js，再用 http://localhost:3000 打开，或部署到 Render。',true);return}
 button.disabled=true;
-setStatus('AI 正在生成练习，请稍候……');
+setStatus('AI 正在生成练习，免费模型可能需要 10–60 秒，请勿关闭页面……');
 try{
 const response=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({words})});
-const payload=await response.json();
+const raw=await response.text();
+let payload;
+try{payload=JSON.parse(raw)}catch{
+throw new Error(response.status===502||response.status===504?'服务器正在启动或生成超时，请等 10 秒后再点一次生成。':'服务器暂时没有正常响应，请稍后再点一次生成。');
+}
 if(!response.ok)throw new Error(payload.error||'生成失败，请稍后重试。');
 if(!validData(payload))throw new Error('AI 返回的内容格式不完整，请重新生成。');
 const token=await encodeExercise(payload);
@@ -181,7 +185,7 @@ byId('shareLink').value=`${location.origin}${location.pathname}#e=${token}`;
 renderExercise(payload);
 setStatus('练习和分享链接已生成。');
 }catch(error){
-const message=error instanceof TypeError?'无法连接练习生成服务器。请确认 server.js 已启动，并通过正确的网站地址打开；若已部署，请检查 Render 服务是否正常运行。':error.message;
+const message=error instanceof TypeError?'无法连接练习生成服务器。请确认网络正常；若网站刚休眠，请等 30 秒后重试。':error.message;
 setStatus(message||'生成失败，请稍后重试。',true);
 }
 finally{button.disabled=false}
