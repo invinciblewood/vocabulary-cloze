@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="输入英语单词，生成半填练习、答案解析和学生分享链接。">
+<title>英语半填练习生成器</title>
+<style>
+:root{color-scheme:light;--ink:#172523;--muted:#60716d;--accent:#0f766e;--accent-dark:#0a5b55;--line:#dce7e4;--paper:#fff;--bg:#f2f6f5}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;line-height:1.7}
+button,textarea,input{font:inherit}
+button{cursor:pointer}
+.page{width:min(920px,calc(100% - 32px));margin:0 auto;padding:42px 0 64px}
+.hero{margin-bottom:24px}
+.eyebrow{color:var(--accent);font-size:12px;font-weight:750;letter-spacing:.14em}
+h1{margin:6px 0 8px;font-size:clamp(28px,5vw,42px);line-height:1.25;letter-spacing:-.02em}
+.hero p{margin:0;color:var(--muted)}
+.card,.paper,.notice{background:var(--paper);border:1px solid var(--line);border-radius:18px;box-shadow:0 12px 36px rgba(23,61,55,.06)}
+.card{padding:24px}
+label{display:block;font-weight:700;margin-bottom:6px}
+.hint,.privacy{color:var(--muted);font-size:14px}
+.hint{margin-bottom:12px}
+textarea{width:100%;min-height:230px;resize:vertical;border:1px solid #bdceca;border-radius:12px;padding:14px 16px;color:var(--ink);background:#fbfdfc;line-height:1.65;outline:none}
+textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(15,118,110,.12)}
+.actions{display:flex;align-items:center;gap:14px;margin-top:16px;flex-wrap:wrap}
+.primary,.copy{border:0;border-radius:10px;background:var(--accent);color:#fff;padding:10px 20px;font-weight:700}
+.primary:hover,.copy:hover{background:var(--accent-dark)}
+.primary:disabled{cursor:wait;opacity:.65}
+.privacy{margin:12px 0 0}
+#status{font-size:14px;color:var(--muted)}
+#status.error{color:#b42318}
+.notice{padding:14px 18px;margin-bottom:18px;display:flex;justify-content:space-between;gap:12px;align-items:center}
+.notice a{color:var(--accent);font-weight:700;white-space:nowrap}
+[hidden]{display:none!important}
+#result{margin-top:24px}
+.share-box{padding:18px 20px;background:#e8f4f1;border:1px solid #cce3de;border-radius:14px;margin-bottom:16px}
+.share-row{display:flex;gap:10px}
+.share-row input{min-width:0;flex:1;border:1px solid #b8d2cc;border-radius:10px;padding:9px 12px;background:#fff;color:#40514d}
+.copy{white-space:nowrap;padding:9px 16px}
+.paper{padding:clamp(22px,5vw,44px)}
+.paper h2{margin:0 0 18px;font-size:25px}
+.paper h3{margin:22px 0 4px;font-size:20px;color:var(--accent-dark)}
+.paper h3:first-child{margin-top:0}
+.paper h4{margin:16px 0 4px;font-size:16px}
+.paper p{margin:0}
+.instruction{color:var(--muted);font-size:14px}
+#cloze{margin-top:12px;line-height:2.05}
+#cloze p+p{margin-top:8px}
+#sentences{margin:10px 0 0;padding-left:25px;line-height:2}
+#sentences li{padding-left:4px}
+strong{color:#075e57;font-family:Consolas,"SFMono-Regular",monospace;overflow-wrap:anywhere}
+details{margin-top:26px;border-top:1px solid var(--line);padding-top:18px}
+summary{cursor:pointer;color:var(--accent-dark);font-size:19px;font-weight:750}
+.answers-content{padding-top:4px}
+.answer-paragraph{line-height:1.9;overflow-wrap:anywhere}
+.footer{color:var(--muted);font-size:13px;text-align:center;margin-top:20px}
+@media(max-width:600px){.page{width:min(100% - 20px,920px);padding-top:24px}.card{padding:18px}.share-row{flex-direction:column}.notice{align-items:flex-start;flex-direction:column}.paper{border-radius:14px}}
+</style>
+</head>
+<body>
+<main class="page">
+<header class="hero">
+<div class="eyebrow">VOCABULARY CLOZE STUDIO</div>
+<h1>英语半填练习生成器</h1>
+<p>输入单词，AI 生成语篇填空、单句填空和答案解析，并生成可发给学生的练习链接。</p>
+</header>
+<section id="builder" class="card">
+<form id="wordForm">
+<label for="words">单词表</label>
+<div class="hint">每行一个词条，可保留 = 同义词和中文释义，例如：prominent=notable=renowned=eminent</div>
+<textarea id="words" required maxlength="5000" placeholder="Flow of energy&#10;Slightly&#10;precise=accurate=specific&#10;gauges测量仪&#10;Walk in=drop in免预约拜访"></textarea>
+<div class="actions">
+<button id="generateButton" class="primary" type="submit">生成练习和分享链接</button>
+<span id="status" role="status"></span>
+</div>
+<p class="privacy">API Key 仅由网站服务器使用，不会写入学生链接。练习内容压缩在链接中，无需数据库。</p>
+</form>
+</section>
+<section id="sharedNotice" class="notice" hidden>
+<span>这是学生练习页面。请先完成题目，再展开答案核对。</span>
+<a id="newExercise" href="./">制作新练习</a>
+</section>
+<section id="result" hidden>
+<div id="shareBox" class="share-box">
+<label for="shareLink">学生分享链接（同一页面包含答案，默认折叠）</label>
+<div class="share-row">
+<input id="shareLink" readonly>
+<button id="copyButton" class="copy" type="button">复制链接</button>
+</div>
+</div>
+<article class="paper">
+<h2>英语词汇半填练习</h2>
+<h3>练习一：语篇填空</h3>
+<p class="instruction">请根据上下文和提示，填入完整的单词或词组。</p>
+<div id="cloze"></div>
+<h3>练习二：单句填空</h3>
+<p class="instruction">请根据句意和提示填入完整的单词或词组。</p>
+<ol id="sentences"></ol>
+<details id="answers">
+<summary>💡 答案与解析</summary>
+<div class="answers-content">
+<h4>练习一：语篇填空</h4>
+<p id="clozeAnswers" class="answer-paragraph"></p>
+<h4>练习二：单句填空</h4>
+<p id="sentenceAnswers" class="answer-paragraph"></p>
+</div>
+</details>
+</article>
+</section>
+<div class="footer">学生打开链接即可练习，无需登录或配置 API Key</div>
+</main>
+<script>
+const byId=id=>document.getElementById(id);
+const form=byId('wordForm');
+const button=byId('generateButton');
+const statusBox=byId('status');
+const resultBox=byId('result');
+const answerBox=byId('answers');
+function escapeHtml(value){return String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]))}
+function richText(value){return escapeHtml(value).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')}
+function setStatus(message,isError=false){statusBox.textContent=message;statusBox.classList.toggle('error',isError)}
+function validData(data){return data&&Array.isArray(data.cloze)&&data.cloze.length&&data.cloze.every(item=>typeof item==='string')&&Array.isArray(data.sentences)&&data.sentences.length&&data.sentences.every(item=>typeof item==='string')&&typeof data.clozeAnswers==='string'&&typeof data.sentenceAnswers==='string'}
+function renderExercise(data,shared=false){
+byId('cloze').innerHTML=data.cloze.map(paragraph=>`<p>${richText(paragraph)}</p>`).join('');
+byId('sentences').innerHTML=data.sentences.map(sentence=>`<li>${richText(sentence)}</li>`).join('');
+byId('clozeAnswers').innerHTML=richText(data.clozeAnswers);
+byId('sentenceAnswers').innerHTML=richText(data.sentenceAnswers);
+answerBox.open=!shared;
+byId('builder').hidden=shared;
+byId('sharedNotice').hidden=!shared;
+byId('shareBox').hidden=shared;
+resultBox.hidden=false;
+if(!shared)resultBox.scrollIntoView({behavior:'smooth',block:'start'});
+}
+function toBase64Url(bytes){
+let binary='';
+for(let index=0;index<bytes.length;index+=8192)binary+=String.fromCharCode(...bytes.subarray(index,index+8192));
+return btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+function fromBase64Url(value){
+const normalized=value.replace(/-/g,'+').replace(/_/g,'/');
+const binary=atob(normalized+'='.repeat((4-normalized.length%4)%4));
+return Uint8Array.from(binary,char=>char.charCodeAt(0));
+}
+async function encodeExercise(data){
+const bytes=new TextEncoder().encode(JSON.stringify(data));
+if('CompressionStream' in window){
+const stream=new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+const compressed=new Uint8Array(await new Response(stream).arrayBuffer());
+return 'g'+toBase64Url(compressed);
+}
+return 'j'+toBase64Url(bytes);
+}
+async function decodeExercise(token){
+const type=token.charAt(0);
+let bytes=fromBase64Url(token.slice(1));
+if(type==='g'){
+if(!('DecompressionStream' in window))throw new Error('当前浏览器无法解压此链接，请使用新版浏览器打开。');
+const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+bytes=new Uint8Array(await new Response(stream).arrayBuffer());
+}else if(type!=='j')throw new Error('链接格式不正确。');
+const data=JSON.parse(new TextDecoder().decode(bytes));
+if(!validData(data))throw new Error('链接中的练习内容不完整。');
+return data;
+}
+form.addEventListener('submit',async event=>{
+event.preventDefault();
+const words=byId('words').value.trim();
+if(!words){setStatus('请先输入单词表。',true);return}
+if(location.protocol==='file:'){setStatus('不能直接双击 HTML 使用。请先启动 server.js，再用 http://localhost:3000 打开，或部署到 Render。',true);return}
+button.disabled=true;
+setStatus('AI 正在生成练习，请稍候……');
+try{
+const response=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({words})});
+const payload=await response.json();
+if(!response.ok)throw new Error(payload.error||'生成失败，请稍后重试。');
+if(!validData(payload))throw new Error('AI 返回的内容格式不完整，请重新生成。');
+const token=await encodeExercise(payload);
+byId('shareLink').value=`${location.origin}${location.pathname}#e=${token}`;
+renderExercise(payload);
+setStatus('练习和分享链接已生成。');
+}catch(error){
+const message=error instanceof TypeError?'无法连接练习生成服务器。请确认 server.js 已启动，并通过正确的网站地址打开；若已部署，请检查 Render 服务是否正常运行。':error.message;
+setStatus(message||'生成失败，请稍后重试。',true);
+}
+finally{button.disabled=false}
+});
+byId('copyButton').addEventListener('click',async()=>{
+const input=byId('shareLink');
+try{await navigator.clipboard.writeText(input.value)}catch{input.focus();input.select();document.execCommand('copy')}
+byId('copyButton').textContent='已复制';
+setTimeout(()=>{byId('copyButton').textContent='复制链接'},1600);
+});
+byId('newExercise').href=location.pathname;
+async function openSharedExercise(){
+const token=new URLSearchParams(location.hash.slice(1)).get('e');
+if(!token)return;
+try{renderExercise(await decodeExercise(token),true)}catch(error){setStatus(error.message,true);location.hash=''}
+}
+openSharedExercise();
+</script>
+</body>
+</html>

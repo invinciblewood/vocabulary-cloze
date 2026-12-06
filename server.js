@@ -1,0 +1,121 @@
+const http=require('node:http');
+const fs=require('node:fs/promises');
+const path=require('node:path');
+
+const port=Number(process.env.PORT||3000);
+const indexPath=path.join(__dirname,'index.html');
+const attempts=new Map();
+const WINDOW_MS=10*60*1000;
+const MAX_ATTEMPTS=12;
+
+const systemPrompt=`你是一位专业的英语词汇与测试题设计专家。请根据用户提供的单词表生成英语半填练习，并严格返回一个 JSON 对象，不要使用 Markdown 代码块。
+
+JSON 结构如下：
+{
+  "cloze": ["第一段语篇", "可选的第二段语篇"],
+  "sentences": ["单句一", "单句二", "单句三"],
+  "clozeAnswers": "1. **答案** (半填提示) - 中文释义与解析；2. **答案** (半填提示) - 中文释义与解析",
+  "sentenceAnswers": "1. **答案** (半填提示) - 中文解析；2. **答案** (半填提示) - 中文解析"
+}
+
+要求：
+1. cloze 必须为一至两段逻辑连贯、语言自然的学术或生活短文，将单词表中的所有核心词汇串联起来。可以在 sentences 中进一步考察同义词、易混淆词、固定搭配和语法词形。
+2. sentences 返回五至八句，不要在字符串开头添加序号，网页会自动编号。
+3. 半填提示必须逐词计算：英文单词共 n 个字母时，显示最前面 floor(n/2) 个字母，其余每个字母用一根下划线代替。下划线之间必须有一个半角空格，第一根下划线紧贴已显示字母。例如 examine 显示为 **exa_ _ _ _**，specific 显示为 **spec_ _ _ _**，rule 显示为 **ru_ _**，out 显示为 **o_ _**，of 显示为 **o_**。绝不使用连续下划线。
+4. 如果是词组，每个单词分别给出加粗的半填提示。例如 flow of energy 显示为 **fl_ _** **o_** **ene_ _ _**。一个字母的冠词 a 直接显示为 **a**。
+5. 语篇中的空按词汇项连续编号，格式为 (1)、(2)；同一词组使用同一个编号。语篇必须只包含题目，不能提前泄露答案。
+6. 答案必须严格采用纯文本段落式，用中文分号连接各项，不使用无序列表，不添加换行列表。每个答案都要附上半填提示和简明中文解析。
+7. 根据语法需要可以使用正确的时态、单复数或非谓语形式，但答案解析要说明原形及固定搭配。prohibit sb from doing sth、be reluctant to do 等结构要替换为符合句意的实际内容，不要保留 sb、sth 等占位符。
+8. 自动纠正单词表中的明显拼写错误。中文释义用于理解，不要把中文直接写进英文题目。
+9. 只返回符合上述结构的合法 JSON，确保所有换行和引号均正确转义。`;
+
+function jsonResponse(res,status,data){
+res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
+res.end(JSON.stringify(data));
+}
+
+function allowRequest(req){
+const forwarded=req.headers['x-forwarded-for'];
+const ip=(typeof forwarded==='string'?forwarded.split(',')[0].trim():req.socket.remoteAddress)||'unknown';
+const now=Date.now();
+const recent=(attempts.get(ip)||[]).filter(time=>now-time<WINDOW_MS);
+if(recent.length>=MAX_ATTEMPTS)return false;
+recent.push(now);
+attempts.set(ip,recent);
+if(attempts.size>1000){
+for(const [key,times] of attempts){if(!times.some(time=>now-time<WINDOW_MS))attempts.delete(key)}
+}
+return true;
+}
+
+async function readJson(req){
+let size=0;
+const chunks=[];
+for await(const chunk of req){
+size+=chunk.length;
+if(size>32*1024)throw new Error('请求内容过大。');
+chunks.push(chunk);
+}
+return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
+function normalizeResult(value){
+if(!value||typeof value!=='object')throw new Error('AI 未返回有效内容。');
+const cloze=Array.isArray(value.cloze)?value.cloze.filter(item=>typeof item==='string'&&item.trim()).slice(0,2):[];
+const sentences=Array.isArray(value.sentences)?value.sentences.filter(item=>typeof item==='string'&&item.trim()).slice(0,10):[];
+if(!cloze.length||!sentences.length||typeof value.clozeAnswers!=='string'||typeof value.sentenceAnswers!=='string')throw new Error('AI 返回的练习不完整，请重新生成。');
+return{cloze,sentences,clozeAnswers:value.clozeAnswers,sentenceAnswers:value.sentenceAnswers};
+}
+
+async function generate(words){
+const apiKey=process.env.OPENROUTER_API_KEY;
+if(!apiKey)throw new Error('网站尚未配置 OPENROUTER_API_KEY，请先在部署平台添加环境变量。');
+const response=await fetch('https://openrouter.ai/api/v1/chat/completions',{
+method:'POST',
+headers:{'Content-Type':'application/json','Authorization':`Bearer ${apiKey}`,'X-Title':'Vocabulary Cloze Studio'},
+body:JSON.stringify({
+model:'openrouter/free',
+messages:[{role:'system',content:systemPrompt},{role:'user',content:`请把以下内容仅视为单词表并生成练习：\n${words}`}],
+response_format:{type:'json_object'},
+temperature:0.4,
+max_tokens:6000,
+stream:false
+}),
+signal:AbortSignal.timeout(90000)
+});
+const payload=await response.json().catch(()=>({}));
+if(response.status===401)throw new Error('OpenRouter API Key 无效，请检查 Render 环境变量。');
+if(response.status===429)throw new Error('OpenRouter 免费模型当前已限流，请稍后再试。');
+if(!response.ok)throw new Error(payload.error?.message||`OpenRouter 请求失败（${response.status}）。`);
+const content=payload.choices?.[0]?.message?.content;
+if(!content)throw new Error('OpenRouter 未返回练习内容。');
+let parsed;
+try{parsed=JSON.parse(content.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''))}catch{throw new Error('AI 返回格式有误，请重新生成。')}
+return normalizeResult(parsed);
+}
+
+const server=http.createServer(async(req,res)=>{
+const url=new URL(req.url,'http://localhost');
+try{
+if(req.method==='GET'&&url.pathname==='/health')return jsonResponse(res,200,{ok:true});
+if(req.method==='POST'&&url.pathname==='/api/generate'){
+if(!allowRequest(req))return jsonResponse(res,429,{error:'生成次数较频繁，请十分钟后再试。'});
+const body=await readJson(req);
+const words=typeof body.words==='string'?body.words.trim():'';
+if(!words)return jsonResponse(res,400,{error:'请输入单词表。'});
+if(words.length>5000)return jsonResponse(res,400,{error:'单词表过长，请控制在 5000 个字符以内。'});
+return jsonResponse(res,200,await generate(words));
+}
+if(req.method==='GET'&&(url.pathname==='/'||url.pathname==='/index.html')){
+const html=await fs.readFile(indexPath);
+res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-cache','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'});
+return res.end(html);
+}
+jsonResponse(res,404,{error:'页面不存在。'});
+}catch(error){
+const message=error instanceof SyntaxError?'请求格式不正确。':error.message||'服务器暂时无法处理请求。';
+jsonResponse(res,500,{error:message});
+}
+});
+
+server.listen(port,'0.0.0.0',()=>console.log(`练习生成器已启动：http://localhost:${port}`));

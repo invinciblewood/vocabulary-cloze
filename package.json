@@ -1,0 +1,12 @@
+{
+  "name": "vocabulary-cloze-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI 英语半填练习生成与学生链接分享",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js"
+  }
+}
