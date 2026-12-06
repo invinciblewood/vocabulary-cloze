@@ -55,11 +55,10 @@ summary{cursor:pointer;color:var(--accent-dark);font-size:19px;font-weight:750}
 .answers-content{padding-top:4px}
 .answer-paragraph{line-height:1.9;overflow-wrap:anywhere}
 .blank-wrap{white-space:nowrap}
-.blank-input{border:0;border-bottom:2px solid #9fb8b3;border-radius:0;background:transparent;color:#075e57;font-size:inherit;font-weight:700;text-align:center;padding:1px 2px;margin:0 2px;outline:none;font-family:inherit}
-.blank-input:focus{border-bottom-color:var(--accent);background:#f2fbf9}
-.blank-input.correct{border-bottom-color:#0a7d43;color:#0a7d43}
-.blank-input.wrong{border-bottom-color:#c0392b;color:#c0392b}
-.blank-input::placeholder{color:#9db3ae;font-weight:400}
+.blank-input{border:0;border-radius:0;background-color:transparent;background-image:repeating-linear-gradient(90deg,#9fb8b3 0 0.7ch,transparent 0.7ch 1ch);background-size:1ch 2px;background-repeat:repeat-x;background-position:0 100%;color:#075e57;font-family:Consolas,"Courier New",monospace;font-size:inherit;font-weight:700;text-align:left;padding:0 0 2px;margin:0 1px;outline:none}
+.blank-input:focus{background-image:repeating-linear-gradient(90deg,var(--accent) 0 0.7ch,transparent 0.7ch 1ch);background-color:#f2fbf9}
+.blank-input.correct{background-image:repeating-linear-gradient(90deg,#0a7d43 0 0.7ch,transparent 0.7ch 1ch);color:#0a7d43}
+.blank-input.wrong{background-image:repeating-linear-gradient(90deg,#c0392b 0 0.7ch,transparent 0.7ch 1ch);color:#c0392b}
 .blank-mark{font-size:12px;color:#b42318;font-weight:700;margin-left:3px}
 #studentActions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:24px;padding-top:18px;border-top:1px solid var(--line)}
 #scoreResult{font-size:16px;font-weight:750;color:var(--accent-dark)}
@@ -170,8 +169,8 @@ if(total<=1)return escapeHtml(letters);
 const keep=Math.floor(total/2);
 const prefix=letters.slice(0,keep);
 const rest=letters.slice(keep);
-const width=Math.max(2,rest.length+1);
-return `${escapeHtml(prefix)}<input class="blank-input" data-prefix="${escapeHtml(prefix)}" data-answer="${escapeHtml(rest)}" data-full="${escapeHtml(letters)}" data-n="${number}" style="width:${width}ch" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="第 ${number} 空">`;
+const width=Math.max(1,rest.length);
+return `${escapeHtml(prefix)}<input class="blank-input" data-prefix="${escapeHtml(prefix)}" data-answer="${escapeHtml(rest)}" data-full="${escapeHtml(letters)}" data-n="${number}" style="width:${width}ch" maxlength="${rest.length}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="第 ${number} 空">`;
 }).join(' ');
 html+=`<span class="blank-wrap" data-full-answer="${escapeHtml(String(answer).trim())}">${blankHtml}<span class="blank-mark"></span></span>`;
 }else{
