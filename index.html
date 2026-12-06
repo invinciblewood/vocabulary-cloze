@@ -54,6 +54,16 @@ details{margin-top:26px;border-top:1px solid var(--line);padding-top:18px}
 summary{cursor:pointer;color:var(--accent-dark);font-size:19px;font-weight:750}
 .answers-content{padding-top:4px}
 .answer-paragraph{line-height:1.9;overflow-wrap:anywhere}
+.blank-wrap{white-space:nowrap}
+.blank-input{border:0;border-bottom:2px solid #9fb8b3;border-radius:0;background:transparent;color:#075e57;font-size:inherit;font-weight:700;text-align:center;padding:1px 2px;margin:0 2px;outline:none;font-family:inherit}
+.blank-input:focus{border-bottom-color:var(--accent);background:#f2fbf9}
+.blank-input.correct{border-bottom-color:#0a7d43;color:#0a7d43}
+.blank-input.wrong{border-bottom-color:#c0392b;color:#c0392b}
+.blank-input::placeholder{color:#9db3ae;font-weight:400}
+.blank-mark{font-size:12px;color:#b42318;font-weight:700;margin-left:3px}
+#studentActions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:24px;padding-top:18px;border-top:1px solid var(--line)}
+#scoreResult{font-size:16px;font-weight:750;color:var(--accent-dark)}
+#scoreResult.success{color:#0a7d43}
 .footer{color:var(--muted);font-size:13px;text-align:center;margin-top:20px}
 @media(max-width:600px){.page{width:min(100% - 20px,920px);padding-top:24px}.card{padding:18px}.share-row{flex-direction:column}.notice{align-items:flex-start;flex-direction:column}.paper{border-radius:14px}}
 </style>
@@ -97,6 +107,11 @@ summary{cursor:pointer;color:var(--accent-dark);font-size:19px;font-weight:750}
 <h3>练习二：单句填空</h3>
 <p class="instruction">请根据句意和提示填入完整的单词或词组。</p>
 <ol id="sentences"></ol>
+<div id="studentActions" hidden>
+<button id="submitAnswers" class="primary" type="button">提交答案</button>
+<button id="retryAnswers" class="copy" type="button" hidden>重做</button>
+<span id="scoreResult" role="status"></span>
+</div>
 <details id="answers">
 <summary>💡 答案与解析</summary>
 <div class="answers-content">
@@ -120,12 +135,85 @@ const answerBox=byId('answers');
 function escapeHtml(value){return String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]))}
 function richText(value){return escapeHtml(value).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')}
 function setStatus(message,isError=false){statusBox.textContent=message;statusBox.classList.toggle('error',isError)}
-function validData(data){return data&&Array.isArray(data.cloze)&&data.cloze.length&&data.cloze.every(item=>typeof item==='string')&&Array.isArray(data.sentences)&&data.sentences.length&&data.sentences.every(item=>typeof item==='string')&&typeof data.clozeAnswers==='string'&&typeof data.sentenceAnswers==='string'}
+function validData(data){return data&&Array.isArray(data.cloze)&&data.cloze.length&&data.cloze.every(item=>typeof item==='string')&&Array.isArray(data.sentences)&&data.sentences.length&&data.sentences.every(item=>typeof item==='string')&&(!data.blanks||(Array.isArray(data.blanks)&&data.blanks.every(item=>typeof item==='string')))&&typeof data.clozeAnswers==='string'&&typeof data.sentenceAnswers==='string'}
+function hintText(answer){
+return String(answer).trim().split(/\s+/).map(word=>{
+const letters=word.replace(/[^A-Za-z]/g,'');
+const total=letters.length;
+if(total<=1)return letters;
+const keep=Math.floor(total/2);
+return `${letters.slice(0,keep)}${' _'.repeat(total-keep)}`;
+}).join(' ');
+}
+function hintFor(answer){return `**${hintText(answer)}**`}
+function injectHints(text,blanks){
+const cleaned=String(text)
+.replace(/\*\*[^*]+\*\*\s*\((\d+)\)/g,'($1)')
+.replace(/([A-Za-z][A-Za-z]*(?:\s+_)+)\s*\((\d+)\)/g,'($2)');
+return cleaned.replace(/\((\d+)\)/g,(match,number)=>{
+const answer=blanks[Number(number)-1];
+return answer?`${hintFor(answer)} ${match}`:match;
+});
+}
+function renderStudentText(text,blanks){
+const parts=String(text).split(/\((\d+)\)/);
+let html='';
+for(let index=0;index<parts.length;index++){
+if(index%2===1){
+const number=Number(parts[index]);
+const answer=blanks[number-1];
+if(!answer){html+=escapeHtml(`(${parts[index]})`);continue}
+const hint=hintText(answer);
+const width=Math.max(6,Math.min(18,hint.length+2));
+html+=`<span class="blank-wrap"><input class="blank-input" data-answer="${escapeHtml(answer)}" data-n="${number}" style="width:${width}ch" placeholder="${escapeHtml(hint)}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="第 ${number} 空"><span class="blank-mark"></span></span>`;
+}else{
+html+=escapeHtml(parts[index]);
+}
+}
+return html;
+}
+function normalizeAnswer(value){return String(value||'').toLowerCase().replace(/[’]/g,"'").replace(/\s+/g,' ').trim()}
+function gradeAnswers(){
+const inputs=[...document.querySelectorAll('.blank-input')];
+if(!inputs.length)return;
+let correct=0;
+inputs.forEach(input=>{
+const expected=normalizeAnswer(input.dataset.answer);
+const given=normalizeAnswer(input.value);
+const mark=input.parentElement.querySelector('.blank-mark');
+input.classList.remove('correct','wrong');
+if(mark)mark.textContent='';
+if(given&&given===expected){correct++;input.classList.add('correct');if(mark)mark.textContent='✓'}
+else{input.classList.add('wrong');if(mark)mark.textContent=expected}
+});
+const total=inputs.length;
+const percent=Math.round(correct/total*100);
+const result=byId('scoreResult');
+result.textContent=`得分 ${correct} / ${total}（正确率 ${percent}%）`;
+result.classList.toggle('success',percent===100);
+byId('retryAnswers').hidden=false;
+}
+function resetAnswers(){
+document.querySelectorAll('.blank-input').forEach(input=>{
+input.value='';
+input.classList.remove('correct','wrong');
+const mark=input.parentElement.querySelector('.blank-mark');
+if(mark)mark.textContent='';
+});
+byId('scoreResult').textContent='';
+byId('scoreResult').classList.remove('success');
+byId('retryAnswers').hidden=true;
+}
 function renderExercise(data,shared=false){
-byId('cloze').innerHTML=data.cloze.map(paragraph=>`<p>${richText(paragraph)}</p>`).join('');
-byId('sentences').innerHTML=data.sentences.map(sentence=>`<li>${richText(sentence)}</li>`).join('');
+const blanks=Array.isArray(data.blanks)?data.blanks:[];
+const canGrade=shared&&blanks.length>0;
+byId('cloze').innerHTML=data.cloze.map(paragraph=>`<p>${canGrade?renderStudentText(paragraph,blanks):richText(injectHints(paragraph,blanks))}</p>`).join('');
+byId('sentences').innerHTML=data.sentences.map(sentence=>`<li>${canGrade?renderStudentText(sentence,blanks):richText(injectHints(sentence,blanks))}</li>`).join('');
 byId('clozeAnswers').innerHTML=richText(data.clozeAnswers);
 byId('sentenceAnswers').innerHTML=richText(data.sentenceAnswers);
+byId('studentActions').hidden=!canGrade;
+byId('retryAnswers').hidden=true;
+byId('scoreResult').textContent='';
 answerBox.open=!shared;
 byId('builder').hidden=shared;
 byId('sharedNotice').hidden=!shared;
@@ -170,7 +258,7 @@ const words=byId('words').value.trim();
 if(!words){setStatus('请先输入单词表。',true);return}
 if(location.protocol==='file:'){setStatus('不能直接双击 HTML 使用。请先启动 server.js，再用 http://localhost:3000 打开，或部署到 Render。',true);return}
 button.disabled=true;
-setStatus('AI 正在生成练习，免费模型可能需要 10–60 秒，请勿关闭页面……');
+setStatus('AI 正在生成练习，通常需要 10–30 秒，请勿关闭页面……');
 try{
 const response=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({words})});
 const raw=await response.text();
@@ -197,6 +285,8 @@ byId('copyButton').textContent='已复制';
 setTimeout(()=>{byId('copyButton').textContent='复制链接'},1600);
 });
 byId('newExercise').href=location.pathname;
+byId('submitAnswers').addEventListener('click',gradeAnswers);
+byId('retryAnswers').addEventListener('click',resetAnswers);
 async function openSharedExercise(){
 const token=new URLSearchParams(location.hash.slice(1)).get('e');
 if(!token)return;
