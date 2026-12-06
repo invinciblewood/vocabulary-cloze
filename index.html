@@ -63,6 +63,8 @@ summary{cursor:pointer;color:var(--accent-dark);font-size:19px;font-weight:750}
 #studentActions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:24px;padding-top:18px;border-top:1px solid var(--line)}
 #scoreResult{font-size:16px;font-weight:750;color:var(--accent-dark)}
 #scoreResult.success{color:#0a7d43}
+#pasteStatus{font-size:14px;color:var(--muted)}
+#pasteStatus.error{color:#b42318}
 .footer{color:var(--muted);font-size:13px;text-align:center;margin-top:20px}
 @media(max-width:600px){.page{width:min(100% - 20px,920px);padding-top:24px}.card{padding:18px}.share-row{flex-direction:column}.notice{align-items:flex-start;flex-direction:column}.paper{border-radius:14px}}
 </style>
@@ -84,6 +86,17 @@ summary{cursor:pointer;color:var(--accent-dark);font-size:19px;font-weight:750}
 <span id="status" role="status"></span>
 </div>
 <p class="privacy">API Key 仅由网站服务器使用，不会写入学生链接。练习内容压缩在链接中，无需数据库。</p>
+</form>
+</section>
+<section id="pasteCard" class="card">
+<form id="pasteForm">
+<label for="pastedText">粘贴生成（不调用 AI，完全免费）</label>
+<div class="hint">把其他 AI 生成的“题目 + 答案与解析”整段粘贴进来。题目保留字母加下划线的提示；答案写成“1. word - 中文释义”，编号可省略。</div>
+<textarea id="pastedText" required placeholder="练习一：语篇填空&#10;请根据上下文和提示，填入完整的单词或词组。&#10;Scientists must **exa_ _ _ _** (1) the data.&#10;&#10;练习二：单句填空&#10;1. The detective **rul_ _** (2) the suspect.&#10;&#10;答案与解析&#10;1. **examine** - 研究；2. **rule** - 排除"></textarea>
+<div class="actions">
+<button id="parseButton" class="primary" type="submit">解析并生成链接</button>
+<span id="pasteStatus" role="status"></span>
+</div>
 </form>
 </section>
 <section id="sharedNotice" class="notice" hidden>
@@ -134,7 +147,7 @@ const answerBox=byId('answers');
 function escapeHtml(value){return String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]))}
 function richText(value){return escapeHtml(value).replace(/\*\*(.+?)\*\*/g,'<strong>$1</strong>')}
 function setStatus(message,isError=false){statusBox.textContent=message;statusBox.classList.toggle('error',isError)}
-function validData(data){return data&&Array.isArray(data.cloze)&&data.cloze.length&&data.cloze.every(item=>typeof item==='string')&&Array.isArray(data.sentences)&&data.sentences.length&&data.sentences.every(item=>typeof item==='string')&&(!data.blanks||(Array.isArray(data.blanks)&&data.blanks.every(item=>typeof item==='string')))&&typeof data.clozeAnswers==='string'&&typeof data.sentenceAnswers==='string'}
+function validData(data){return data&&Array.isArray(data.cloze)&&data.cloze.every(item=>typeof item==='string')&&Array.isArray(data.sentences)&&data.sentences.every(item=>typeof item==='string')&&(!data.blanks||(Array.isArray(data.blanks)&&data.blanks.every(item=>typeof item==='string')))&&typeof data.clozeAnswers==='string'&&typeof data.sentenceAnswers==='string'}
 function hintText(answer){
 return String(answer).trim().split(/\s+/).map(word=>{
 const letters=word.replace(/[^A-Za-z]/g,'');
@@ -153,6 +166,146 @@ return cleaned.replace(/\((\d+)\)/g,(match,number)=>{
 const answer=blanks[Number(number)-1];
 return answer?`${hintFor(answer)} ${match}`:match;
 });
+}
+function sectionBody(value,word){
+const at=value.search(word);
+if(at<0)return'';
+return value.slice(at+word.length).replace(/^\s*(?:\*\*)?\s*[：:]?\s*(?:\([^)]*\))?\s*/,'');
+}function cleanQuestionLines(block){
+return block.split('\n').map(line=>line.replace(/^[\s>*#\-]+/,'').trim())
+.filter(line=>line&&!/请根据|填入完整|上下文和提示/.test(line)&&!/^练习[一二三四五六]?[：:]?\s*(语篇填空|单句填空)/.test(line))
+.join(' ').trim();
+}
+function extractClozeQuestions(value){
+const body=sectionBody(value,'语篇填空');
+if(!body)return[];
+const cut=body.search('单句填空');
+const clozeBody=cut>=0?body.slice(0,cut):body;
+return clozeBody.split(/\n\s*\n/).map(cleanQuestionLines).filter(text=>text&&/[A-Za-z]/.test(text));
+}
+function extractSentenceQuestions(value){
+const body=sectionBody(value,'单句填空');
+if(!body)return[];
+const lines=body.split('\n').map(line=>line.replace(/^[\s>*#\-]+/,'').trim())
+.filter(line=>line&&!/请根据|填入完整|上下文和提示/.test(line)&&!/^练习[一二三四五六]?[：:]?\s*(语篇填空|单句填空)/.test(line));
+const hasNumbered=lines.some(line=>/^\d+\s*[.、．]/.test(line));
+const items=[];
+if(hasNumbered){
+lines.forEach(line=>{
+const numbered=line.match(/^\d+\s*[.、．]\s*(.+)$/);
+if(numbered)items.push(numbered[1].trim());
+else if(items.length)items[items.length-1]+=' '+line;
+else items.push(line);
+});
+}else{
+lines.forEach(line=>items.push(line));
+}
+return items.filter(item=>/[A-Za-z]/.test(item));
+}
+function normalizeQuestionText(text,state,hints){
+let out=String(text).replace(/\*\*/g,'');
+out=out.replace(/([A-Za-z][A-Za-z]*(?:\s*_\s*)+|[A-Za-z]+)\s*\(\s*(\d+)\s*\)/g,(match,token,num)=>{
+const n=Number(num);
+const letters=token.replace(/[^A-Za-z]/g,'');
+const underscores=(token.match(/_/g)||[]).length;
+hints.set(n,{prefix:underscores?letters:''});
+return `(${n})`;
+});
+out=out.replace(/([A-Za-z][A-Za-z]*(?:\s*_\s*)+)\s*(?:\(\s*\d+\s*个字母\s*\))?/g,(match,token)=>{
+state.n+=1;
+hints.set(state.n,{prefix:token.replace(/[^A-Za-z]/g,'')});
+return `(${state.n})`;
+});
+out=out.replace(/_{2,}/g,()=>{
+state.n+=1;
+hints.set(state.n,{prefix:''});
+return `(${state.n})`;
+});
+return out.replace(/\s{2,}/g,' ');
+}
+function parseAnswerEntries(answerText){
+const sentenceAt=answerText.search('单句填空');
+const firstPart=sentenceAt>=0?answerText.slice(0,sentenceAt):answerText;
+const secondPart=sentenceAt>=0?answerText.slice(sentenceAt):'';
+const collect=section=>{
+const list=[];
+section.split(/[；;\n]+/).forEach(segment=>{
+let body=segment.trim();
+if(!body)return;
+const numbered=body.match(/^\s*\d+\s*[.、．]\s*(.+)$/);
+if(numbered)body=numbered[1];
+body=body.replace(/[（(][^）)]*[）)]/g,' ')
+.replace(/\s+[-—–]\s+[\s\S]*$/,'')
+.replace(/[^A-Za-z'\- ]+/g,' ')
+.replace(/\s+/g,' ').trim();
+if(body)list.push(body);
+});
+return list;
+};
+return{first:collect(firstPart),second:collect(secondPart)};
+}
+function answerSection(value,startWord,endWord){
+const at=value.search(startWord);
+if(at<0)return'';
+let body=value.slice(at+String(startWord).length).replace(/^\s*(?:\*\*)?\s*[：:]?\s*/,'');
+if(endWord){
+const cut=body.search(endWord);
+if(cut>=0)body=body.slice(0,cut);
+}
+return body.trim();
+}
+function parsePasted(input){
+const text=String(input||'').replace(/\r/g,'').trim();
+if(!text)throw new Error('请先粘贴练习题和答案解析。');
+const answerIndex=Math.max(text.lastIndexOf('答案与解析'),text.lastIndexOf('参考答案'),text.lastIndexOf('答案'));
+if(answerIndex<0)throw new Error('没有找到“答案与解析”，请把答案一起粘贴进来。');
+const questionText=text.slice(0,answerIndex);
+const answerText=text.slice(answerIndex);
+const parsed=parseAnswerEntries(answerText);
+const answers=[...parsed.first,...parsed.second];
+if(!answers.length)throw new Error('没有识别到答案，请把“答案与解析”与题目一起粘贴。');
+const clozeRaw=extractClozeQuestions(questionText);
+const sentencesRaw=extractSentenceQuestions(questionText);
+if(!clozeRaw.length&&!sentencesRaw.length)throw new Error('没有识别到题目，请保留“练习一：语篇填空”“练习二：单句填空”标题。');
+const existing=[...clozeRaw,...sentencesRaw].join(' ').match(/\(\d+\)/g);
+const state={n:existing?Math.max(...existing.map(item=>Number(item.replace(/\D/g,'')))):0};
+const hints=new Map();
+const cloze=clozeRaw.map(paragraph=>normalizeQuestionText(paragraph,state,hints));
+const sentences=sentencesRaw.map(sentence=>normalizeQuestionText(sentence,state,hints));
+const numbers=[...[...cloze,...sentences].join(' ').matchAll(/\((\d+)\)/g)].map(item=>Number(item[1]));
+if(!numbers.length)throw new Error('题目中没有识别到填空位置，请保留单词前几个字母加下划线的提示。');
+const maxNumber=Math.max(...numbers);
+const blanks=[];
+let answerPosition=0;
+let words=[];
+for(let index=1;index<=maxNumber;index++){
+const hint=hints.get(index)||{prefix:''};
+if(!words.length){
+if(answerPosition>=answers.length)throw new Error(`缺少第 (${index}) 空的答案，请确认答案完整。`);
+words=answers[answerPosition].split(' ');
+answerPosition+=1;
+}
+let chosen='';
+if(hint.prefix){
+let found=words.findIndex(word=>word.toLowerCase().startsWith(hint.prefix.toLowerCase()));
+if(found<0&&answerPosition<answers.length){
+words=answers[answerPosition].split(' ');
+answerPosition+=1;
+found=words.findIndex(word=>word.toLowerCase().startsWith(hint.prefix.toLowerCase()));
+}
+if(found>=0){chosen=words[found];words.splice(found,1)}
+}
+if(!chosen){chosen=words.join(' ');words=[]}
+if(!chosen)throw new Error(`缺少第 (${index}) 空的答案。`);
+blanks.push(chosen);
+}
+let clozeAnswers=answerSection(answerText,'语篇填空','单句填空');
+let sentenceAnswers=answerSection(answerText,'单句填空');
+if(!clozeAnswers){
+const cleanedAnswers=answerText.replace(/^\s*(?:#+\s*)?(?:💡\s*)?(?:答案与解析|参考答案|答案)\s*[：:]?\s*/,'').trim();
+clozeAnswers=cleanedAnswers;
+}
+return{cloze,sentences,blanks,clozeAnswers,sentenceAnswers:sentenceAnswers||''};
 }
 function renderStudentText(text,blanks){
 const parts=String(text).split(/\((\d+)\)/);
@@ -227,6 +380,7 @@ byId('retryAnswers').hidden=true;
 byId('scoreResult').textContent='';
 answerBox.open=!shared;
 byId('builder').hidden=shared;
+byId('pasteCard').hidden=shared;
 byId('sharedNotice').hidden=!shared;
 byId('shareBox').hidden=shared;
 resultBox.hidden=false;
@@ -298,6 +452,21 @@ setTimeout(()=>{byId('copyButton').textContent='复制链接'},1600);
 byId('newExercise').href=location.pathname;
 byId('submitAnswers').addEventListener('click',gradeAnswers);
 byId('retryAnswers').addEventListener('click',resetAnswers);
+byId('pasteForm').addEventListener('submit',async event=>{
+event.preventDefault();
+const status=byId('pasteStatus');
+try{
+const data=parsePasted(byId('pastedText').value);
+const token=await encodeExercise(data);
+byId('shareLink').value=`${location.origin}${location.pathname}#e=${token}`;
+renderExercise(data);
+status.textContent='已生成练习和分享链接。';
+status.classList.remove('error');
+}catch(error){
+status.textContent=error.message||'解析失败，请检查格式。';
+status.classList.add('error');
+}
+});
 async function openSharedExercise(){
 const token=new URLSearchParams(location.hash.slice(1)).get('e');
 if(!token)return;
