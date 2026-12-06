@@ -163,9 +163,17 @@ if(index%2===1){
 const number=Number(parts[index]);
 const answer=blanks[number-1];
 if(!answer){html+=escapeHtml(`(${parts[index]})`);continue}
-const hint=hintText(answer);
-const width=Math.max(6,Math.min(18,hint.length+2));
-html+=`<span class="blank-wrap"><input class="blank-input" data-answer="${escapeHtml(answer)}" data-n="${number}" style="width:${width}ch" placeholder="${escapeHtml(hint)}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="第 ${number} 空"><span class="blank-mark"></span></span>`;
+const blankHtml=String(answer).trim().split(/\s+/).map(word=>{
+const letters=word.replace(/[^A-Za-z]/g,'');
+const total=letters.length;
+if(total<=1)return escapeHtml(letters);
+const keep=Math.floor(total/2);
+const prefix=letters.slice(0,keep);
+const rest=letters.slice(keep);
+const width=Math.max(2,rest.length+1);
+return `${escapeHtml(prefix)}<input class="blank-input" data-prefix="${escapeHtml(prefix)}" data-answer="${escapeHtml(rest)}" data-full="${escapeHtml(letters)}" data-n="${number}" style="width:${width}ch" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="第 ${number} 空">`;
+}).join(' ');
+html+=`<span class="blank-wrap" data-full-answer="${escapeHtml(String(answer).trim())}">${blankHtml}<span class="blank-mark"></span></span>`;
 }else{
 html+=escapeHtml(parts[index]);
 }
@@ -179,12 +187,16 @@ if(!inputs.length)return;
 let correct=0;
 inputs.forEach(input=>{
 const expected=normalizeAnswer(input.dataset.answer);
+const prefix=normalizeAnswer(input.dataset.prefix);
+const full=normalizeAnswer(input.dataset.full);
 const given=normalizeAnswer(input.value);
-const mark=input.parentElement.querySelector('.blank-mark');
+const wrap=input.closest('.blank-wrap');
+const mark=wrap?wrap.querySelector('.blank-mark'):null;
 input.classList.remove('correct','wrong');
 if(mark)mark.textContent='';
-if(given&&given===expected){correct++;input.classList.add('correct');if(mark)mark.textContent='✓'}
-else{input.classList.add('wrong');if(mark)mark.textContent=expected}
+const ok=Boolean(given)&&(given===expected||given===full||given===prefix+expected);
+if(ok){correct++;input.classList.add('correct');if(mark)mark.textContent='✓'}
+else{input.classList.add('wrong');if(mark)mark.textContent=wrap?.dataset.fullAnswer||input.dataset.full||expected}
 });
 const total=inputs.length;
 const percent=Math.round(correct/total*100);
