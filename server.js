@@ -67,31 +67,56 @@ if(!cloze.length||!sentences.length||typeof value.clozeAnswers!=='string'||typeo
 return{cloze,sentences,clozeAnswers:value.clozeAnswers,sentenceAnswers:value.sentenceAnswers};
 }
 
-async function generate(words){
-const apiKey=process.env.OPENROUTER_API_KEY;
-if(!apiKey)throw new Error('网站尚未配置 OPENROUTER_API_KEY，请先在部署平台添加环境变量。');
+function extractJson(text){
+const cleaned=text.replace(/```(?:json)?/gi,'').trim();
+const start=cleaned.indexOf('{');
+const end=cleaned.lastIndexOf('}');
+if(start<0||end<=start)throw new Error('AI 返回格式有误，请重新生成。');
+return JSON.parse(cleaned.slice(start,end+1));
+}
+
+async function requestOnce(apiKey,words,attempt){
 const response=await fetch('https://openrouter.ai/api/v1/chat/completions',{
 method:'POST',
 headers:{'Content-Type':'application/json','Authorization':`Bearer ${apiKey}`,'X-Title':'Vocabulary Cloze Studio'},
 body:JSON.stringify({
 model:'openrouter/free',
-messages:[{role:'system',content:systemPrompt},{role:'user',content:`请把以下内容仅视为单词表并生成练习：\n${words}`}],
-response_format:{type:'json_object'},
-temperature:0.4,
+messages:[
+{role:'system',content:systemPrompt},
+{role:'user',content:`请把以下内容仅视为单词表并生成练习：\n${words}`},
+...(attempt?[{role:'user',content:'只输出一个合法的 JSON 对象，第一个字符必须是 {，最后一个字符必须是 }，不要输出任何解释或代码块。'}]:[])
+],
+temperature:attempt?0.7:0.4,
 max_tokens:6000,
 stream:false
 }),
-signal:AbortSignal.timeout(90000)
+signal:AbortSignal.timeout(60000)
 });
 const payload=await response.json().catch(()=>({}));
 if(response.status===401)throw new Error('OpenRouter API Key 无效，请检查 Render 环境变量。');
+if(response.status===402)throw new Error('OpenRouter 账户额度不足，请检查账户设置。');
 if(response.status===429)throw new Error('OpenRouter 免费模型当前已限流，请稍后再试。');
-if(!response.ok)throw new Error(payload.error?.message||`OpenRouter 请求失败（${response.status}）。`);
+if(payload.error)throw new Error(payload.error.message||'OpenRouter 返回错误，请稍后再试。');
+if(!response.ok)throw new Error(`OpenRouter 请求失败（${response.status}），请稍后再试。`);
 const content=payload.choices?.[0]?.message?.content;
-if(!content)throw new Error('OpenRouter 未返回练习内容。');
-let parsed;
-try{parsed=JSON.parse(content.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''))}catch{throw new Error('AI 返回格式有误，请重新生成。')}
-return normalizeResult(parsed);
+if(!content||!content.trim())throw new Error('EMPTY_CONTENT');
+return normalizeResult(extractJson(content));
+}
+
+async function generate(words){
+const apiKey=process.env.OPENROUTER_API_KEY;
+if(!apiKey)throw new Error('网站尚未配置 OPENROUTER_API_KEY，请先在部署平台添加环境变量。');
+let lastError=null;
+for(let attempt=0;attempt<3;attempt++){
+try{return await requestOnce(apiKey,words,attempt>0)}
+catch(error){
+lastError=error;
+const retryable=error.message==='EMPTY_CONTENT'||/格式有误|不完整/.test(error.message);
+if(!retryable)throw error;
+}
+}
+if(lastError?.message==='EMPTY_CONTENT')throw new Error('免费模型本次没有返回内容，请再多点一次生成。');
+throw lastError||new Error('生成失败，请稍后重试。');
 }
 
 const server=http.createServer(async(req,res)=>{
