@@ -84,7 +84,7 @@ if(start<0||end<=start)throw new Error('AI 返回格式有误，请重新生成�
 return JSON.parse(cleaned.slice(start,end+1));
 }
 
-const freeModels=['baidu/ernie-5.5-flash-preview:free','nvidia/nemotron-3.5-lightning:free','inclusionai/ling-3.2-flash:free','openrouter/free'];
+const freeModels=['baidu/ernie-5.5-flash-preview:free','nvidia/nemotron-3.5-lightning:free','inclusionai/ling-3.2-flash:free'];
 
 async function requestOnce(apiKey,words,attempt){
 const response=await fetch('https://openrouter.ai/api/v1/chat/completions',{
